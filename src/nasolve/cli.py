@@ -364,8 +364,9 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "keep this atom (e.g. a heavy atom) in place for this round: it is left out of "
             "coordinate refinement; its occupancy, B and anomalous terms are still refined. "
-            "Repeat for more atoms. The atom name may be left out when its residue has one "
-            "atom (e.g. B:101). Not kept by later rounds"
+            "Repeat for more atoms. Without an atom name: the residue's only atom (e.g. "
+            "B:101), or every atom of a residue with several (e.g. A:12, the whole "
+            "nucleotide). Not kept by later rounds"
         ),
     )
     autorefine.add_argument(

@@ -223,6 +223,14 @@ entries are reconstructed from repository history.
 
 ### Changed
 
+- `nasolve autorefine --fix-xyz CHAIN:RESID` on a residue with several atoms keeps
+  the whole residue in place (selection `chain C and resid N`; user's request,
+  2026-12-01, to hold the A:12-B:4 base pair while restraining the next pair).
+  Before, it was refused ("name one"), and naming atoms one by one could not
+  reach primed sugar atoms. The record gives the residue, its atom count, its
+  largest shift and which atom; a residue that moved sends the round to review
+  as an atom does. An atom inside a residue already fixed is refused
+  ("overlaps"). One-atom residues and named atoms are unchanged.
 - `nasolve autofdp RUN/AutoRefine/round_NNN` writes its run inside that round,
   `round_NNN/AutoFDP/run_NNN` (numbered per round), instead of `AutoFDP/` beside
   the MTZ (user's request, 2026-11-26). `--output DIR` still decides when given;

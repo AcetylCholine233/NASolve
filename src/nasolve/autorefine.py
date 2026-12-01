@@ -30,6 +30,7 @@ from .checkpoints import (
 from .metal_coordination import (
     AtomRef,
     CoordinationError,
+    ModelAtom,
     coordination_phil,
     coordination_record,
     find_atom,
@@ -434,6 +435,77 @@ def anomalous_selections(report: Mapping[str, object]) -> tuple[str, ...]:
 #: A --fix-xyz atom that moved more than this (A) sends the round to review
 #: (PDB coordinates have 0.001 A precision).
 FIXED_XYZ_TOLERANCE = 0.002
+
+
+@dataclass(frozen=True)
+class _FixedResidue:
+    """``--fix-xyz CHAIN:RESID`` for a residue with several atoms: all of them."""
+
+    chain: str
+    resid: str
+    resname: str
+    atoms: tuple[ModelAtom, ...]
+
+    @property
+    def label(self) -> str:
+        return f"{self.resname} {self.chain}:{self.resid} (whole residue, {len(self.atoms)} atoms)"
+
+    @property
+    def selection(self) -> str:
+        return f"chain {self.chain} and resid {self.resid}"
+
+    @property
+    def keys(self) -> set[tuple[str, str, str]]:
+        return {(atom.chain, atom.resid, atom.name) for atom in self.atoms}
+
+
+def _fixed_item(residues, ref: AtomRef) -> "ModelAtom | _FixedResidue":
+    """One --fix-xyz item: the named atom, the only atom, or the whole residue."""
+    atoms = residues.get((ref.chain, ref.resid))
+    if ref.name is None and atoms and len({atom.name for _, atom in atoms}) > 1:
+        if any(altloc.strip() for altloc, _ in atoms):
+            raise CoordinationError(
+                f"--fix-xyz atom {ref.label}: has alternate conformations; not supported yet"
+            )
+        return _FixedResidue(ref.chain, ref.resid, atoms[0][1].resname,
+                             tuple(atom for _, atom in atoms))
+    return find_atom(residues, ref, "--fix-xyz atom")
+
+
+def _fixed_keys(item: "ModelAtom | _FixedResidue") -> set[tuple[str, str, str]]:
+    if isinstance(item, _FixedResidue):
+        return item.keys
+    return {(item.chain, item.resid, item.name)}
+
+
+def _fixed_record(item: "ModelAtom | _FixedResidue", final_atoms) -> dict[str, object]:
+    """Start and final coordinates of a --fix-xyz item (a residue: its largest shift)."""
+    if isinstance(item, _FixedResidue):
+        final = {atom.name: atom for _, atom in final_atoms.get((item.chain, item.resid)) or []}
+        shifts = [(math.dist(atom.xyz, final[atom.name].xyz), atom.name)
+                  for atom in item.atoms if atom.name in final]
+        complete = len(shifts) == len(item.atoms)
+        shift, worst = max(shifts) if shifts and complete else (None, None)
+        return {
+            "atom": item.label,
+            "selection": item.selection,
+            "atoms": len(item.atoms),
+            "start_xyz": None,
+            "final_xyz": None,
+            "shift": round(shift, 3) if shift is not None else None,   # largest of its atoms
+            "largest_shift_atom": worst,
+        }
+    try:
+        final_atom = find_atom(final_atoms, AtomRef(item.chain, item.resid, item.name))
+    except CoordinationError:
+        final_atom = None
+    return {
+        "atom": item.label,
+        "selection": item.selection,
+        "start_xyz": list(item.xyz),
+        "final_xyz": list(final_atom.xyz) if final_atom is not None else None,
+        "shift": round(math.dist(item.xyz, final_atom.xyz), 3) if final_atom is not None else None,
+    }
 
 
 def _individual_sites(fixed: Sequence[str]) -> str:
@@ -1976,10 +2048,12 @@ def execute_autorefine(
         try:
             start_atoms = read_model_atoms(model)
             for text in fix_xyz:
-                atom = find_atom(start_atoms, parse_atom(text, "--fix-xyz atom"), "--fix-xyz atom")
-                if any((item.chain, item.resid, item.name) == (atom.chain, atom.resid, atom.name)
-                       for item in fixed_atoms):
-                    raise CoordinationError(f"--fix-xyz: {atom.label} is given twice")
+                atom = _fixed_item(start_atoms, parse_atom(text, "--fix-xyz atom"))
+                for item in fixed_atoms:
+                    if _fixed_keys(item) & _fixed_keys(atom):
+                        raise CoordinationError(
+                            f"--fix-xyz: {atom.label} is given twice" if item.label == atom.label
+                            else f"--fix-xyz: {atom.label} overlaps {item.label}")
                 fixed_atoms.append(atom)
         except CoordinationError as exc:
             raise AutoRefineError(str(exc)) from exc
@@ -2317,17 +2391,7 @@ def execute_autorefine(
     if fixed_atoms:
         final_atoms = read_model_atoms(output_model) if output_model is not None else {}
         for atom in fixed_atoms:
-            try:
-                final = find_atom(final_atoms, AtomRef(atom.chain, atom.resid, atom.name))
-            except CoordinationError:
-                final = None
-            fixed_records.append({
-                "atom": atom.label,
-                "selection": atom.selection,
-                "start_xyz": list(atom.xyz),
-                "final_xyz": list(final.xyz) if final is not None else None,
-                "shift": round(math.dist(atom.xyz, final.xyz), 3) if final is not None else None,
-            })
+            fixed_records.append(_fixed_record(atom, final_atoms))
     moved_fixed = [record for record in fixed_records
                    if record["shift"] is not None and record["shift"] > FIXED_XYZ_TOLERANCE]
 

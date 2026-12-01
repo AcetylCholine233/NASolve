@@ -286,8 +286,10 @@ records the original path and checksum; the original file is not changed.
 ```
 
 To keep an atom where it is for a round, typically a heavy atom whose
-position you trust, give `--fix-xyz CHAIN:RESID[/ATOM]` (repeatable; the atom
-name may be left out when the residue has one atom, e.g. `B:101`). It is left
+position you trust, give `--fix-xyz CHAIN:RESID[/ATOM]` (repeatable). Without
+an atom name it means the residue's only atom (e.g. `B:101`) or, for a residue
+with several, all of them: `--fix-xyz A:12 --fix-xyz B:4` keeps that base pair
+in place (the round then reports its largest shift). It is left
 out of coordinate refinement (`refine.sites.individual = all and not (...)`);
 its occupancy, B and anomalous terms are still refined, and restraints to it
 (e.g. `--coordination`) move the other atoms instead. NASolve compares its
@@ -296,6 +298,7 @@ for review. It applies to that round only: give it again for the next one.
 
 ```bash
 ./nasolve autorefine "$RUN" --fix-xyz B:101
+./nasolve autorefine "$RUN" --fix-xyz A:12 --fix-xyz B:4
 ```
 
 A `--restraints` PHIL file that does not parse (e.g. a missing closing
